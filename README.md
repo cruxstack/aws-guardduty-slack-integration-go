@@ -1,86 +1,70 @@
-# aws-guardduty-integration-slack
+# aws-guardduty-slack-integration-go
 
-AWS Lambda function that listens to **Amazon GuardDuty** findings via **Amazon
-EventBridge** and publishes clean, threaded messages to Slack. Ideal when you
-need near-real-time alerts that SOC teams can triage directly inside Slack
-without extra tooling.
+AWS Lambda function that posts Amazon GuardDuty findings to a Slack channel.
 
 ## Features
 
-* **native eventbridge trigger** – GuardDuty events invoke the function directly
-* **rich slack threads** – each finding opens a thread with severity, region,
-  account and a “view in console” button
-* **severity awareness** – low/medium/high/critical color-coding follows AWS
-  docs
-* **config-driven** – all behavior controlled by environment variables
+- Posts each GuardDuty finding as EventBridge delivers it
+- Messages show title, severity, region, account and description
+- Severity labels follow GuardDuty's ranges: low, medium, high and critical
+- A button opens the finding in the console through your AWS access portal
+- Needs no AWS permissions beyond writing logs
 
----
+## How it works
 
-## Deployment
+EventBridge invokes the function for each `GuardDuty Finding` event. The
+function posts every finding it receives to Slack, so any filtering happens in
+the EventBridge rule.
 
-### Prerequisites
+## Usage
 
-* AWS account with GuardDuty enabled in at least one region
-* Slack App with a Bot Token (`chat:write` scope) installed in your workspace
-* Go ≥ 1.24
-* AWS CLI configured for the deployment account
+1. Create a Slack app with the `chat:write` and `chat:write.public` bot scopes,
+   install it to your workspace and copy the bot token (`xoxb-...`).
+2. Build the function:
 
-### Steps
+   ```sh
+   mkdir -p dist
+   GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o dist/bootstrap .
+   cd dist && zip deployment.zip bootstrap
+   ```
 
-```bash
-git clone https://github.com/cruxstack/aws-guardduty-integration-slack.git
-cd aws-guardduty-integration-slack
+3. Create a Lambda function from `dist/deployment.zip` with runtime
+   `provided.al2023`, handler `bootstrap` and architecture `x86_64`, and set
+   the variables below. Its role needs only `AWSLambdaBasicExecutionRole`.
+4. Create an EventBridge rule with this pattern and the function as its target:
 
-# build static Linux binary for lambda
-GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o bootstrap
-
-# package
-zip deployment.zip bootstrap
-```
-
-## Required Environment Variables
-
-| name                  | example                                    | purpose                                                      |
-| --------------------- | ------------------------------------------ | ------------------------------------------------------------ |
-| `APP_SLACK_TOKEN`     | `xoxb-…`                                   | slack bot token (store in secrets manager)                   |
-| `APP_SLACK_CHANNEL`   | `C000XXXXXXX`                              | channel id to post findings                                  |
-| `APP_AWS_CONSOLE_URL` | `https://us-east-1.console.aws.amazon.com` | base console url (optional; defaults to region-specific uri) |
-| `APP_DEBUG_ENABLED`   | `true`                                     | verbose logging & event dump                                 |
-
-## Create Lambda Function
-
-1. **IAM role**
-   * `AWSLambdaBasicExecutionRole` managed policy
-   * no additional AWS API permissions are required
-2. **Lambda config**
-   * Runtime: `al2023provided.al2023` (provided.al2 also works)
-   * Handler: `bootstrap`
-   * Architecture: `x86_64` or `arm64`
-   * Upload `deployment.zip`
-   * Set environment variables above
-3. **EventBridge rule**
    ```json
    {
      "source": ["aws.guardduty"],
      "detail-type": ["GuardDuty Finding"]
    }
    ```
-   Target: the Lambda function.
-4. **Slack App**
-   * Add `chat:write` and `chat:write.public`
-   * Custom bot avatar: upload GuardDuty logo in the Slack App *App Icon*
-     section.
 
+To cut volume, filter by severity in the same pattern; for high and critical
+findings only, add `"detail": {"severity": [{"numeric": [">=", 7]}]}`.
 
-## Local Developemnt
+## Configuration
 
-### Test with Samples
+| Variable | Default | Description |
+| --- | --- | --- |
+| `APP_SLACK_TOKEN` | | Required. Slack bot token. |
+| `APP_SLACK_CHANNEL` | | Required. Slack channel ID. |
+| `APP_AWS_ACCESS_PORTAL_URL` | | Required. AWS access portal URL that console links sign in through. |
+| `APP_AWS_ACCESS_ROLE_NAME` | | Required. Role to sign in with through the portal. |
+| `APP_AWS_CONSOLE_URL` | `https://console.aws.amazon.com` | Base URL for console links. |
+| `APP_DEBUG_ENABLED` | `false` | Log each finding's ID and severity. |
 
-```bash
-cp .env.example .env # edit the values
-go run .
+The function logs every event it receives, whatever `APP_DEBUG_ENABLED` says.
+
+## Development
+
+```sh
+go run .  # post the findings in fixtures/samples.json to Slack
 ```
 
-The sample runner replays `fixtures/samples.json` and posts to Slack exactly as
-the live Lambda would.
+Outside Lambda, the binary replays the samples instead of serving events. It
+reads its settings from `.env`; copy `.env.example` to start.
 
+## License
+
+Apache-2.0. See [LICENSE](LICENSE).
